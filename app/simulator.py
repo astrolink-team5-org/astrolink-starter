@@ -75,7 +75,7 @@ COMMANDS = {
 MIN_SAFE_ALTITUDE_KM = 400.0
 
 
-def execute_command(satellite, command_type, parameter=None, user_id=None):
+def apply_command(satellite, command_type, parameter=None, user_id=None):
     """
     Apply a command to a satellite and save the change.
     Returns a human-readable result string.
@@ -145,10 +145,18 @@ def execute_command(satellite, command_type, parameter=None, user_id=None):
         description=result,
         status="executed",
     ))
-    
-    db.session.commit()
+
     return result
 
+def execute_command(satellite, command_type, parameter=None, user_id=None):
+    """
+    Execute a command on a satellite and return the result string.
+    Raises ValueError if the command or parameter is invalid.
+    """
+    result = apply_command(satellite, command_type, parameter, user_id)
+    db.session.commit()
+
+    return result
 
 def _number(value, low, high, label):
     try:

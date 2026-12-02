@@ -80,11 +80,12 @@ def submit_command(satellite, command_type, parameter=None):
         required_role=policy["required_role"] if needs_review else "none",
     )
     db.session.add(item)
-    db.session.commit()
 
     if needs_review:
+        db.session.commit()
         flash(f"Request #{item.id} submitted for review.", "success")
     else:
+        execute_command(satellite, command_type, parameter=parameter, user_id=current_user.id)
         flash(f"Command #{item.id} authorized. No approval required.", "success")
 
     return redirect(url_for("commands.command_requests"))
@@ -161,6 +162,7 @@ def command_requests():
 
     return render_template("command_requests.html", sections=sections, pages=pages, commands=COMMANDS)
 
+
 @commands_bp.route("/command_requests/<int:request_id>/approve", methods=["POST"])
 @login_required
 def review_command_request(request_id):
@@ -190,6 +192,7 @@ def review_command_request(request_id):
             _anchor=f"command-review-{request_id}",
         ))
 
+
     result = db.session.execute(
         db.update(CommandRequest)
         .where(
@@ -210,10 +213,19 @@ def review_command_request(request_id):
         db.session.rollback()
         abort(409, description="This request is no longer pending.")
 
-    db.session.commit()
-    flash(f"Request #{request_id} {statuses[decision]}.", "success")
+    if decision == "approve":
+        execute_command(
+            item.satellite,
+            item.command_type,
+            parameter=item.parameter,
+            user_id=current_user.id,
+        )
+    else:
+        db.session.commit()
 
+    flash(f"Request #{request_id} {statuses[decision]}.", "success")
     return redirect(url_for("commands.command_requests"))
+
 
 @commands_bp.route("/display_satellites_command", methods=["GET"])
 def display_satellites_command():
