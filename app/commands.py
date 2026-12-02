@@ -63,29 +63,61 @@ def get_command_access(command_type, role):
     return "denied"
 
 
+
 def submit_command(satellite, command_type, parameter=None):
     access = get_command_access(command_type, current_user.permissions)
+
     if access == "denied":
         abort(403)
 
     policy = COMMAND_POLICY[COMMANDS[command_type]["risk"]]
-    needs_review = access == "request"
 
-    item = CommandRequest(
-        satellite_id=satellite.id,
-        requested_by_id=current_user.id,
-        command_type=command_type,
-        parameter=parameter,
-        status="pending" if needs_review else "authorized",
-        required_role=policy["required_role"] if needs_review else "none",
-    )
-    db.session.add(item)
-    db.session.commit()
+    # Commands that require approval are saved as pending.
+    if access == "request":
+        item = CommandRequest(
+            satellite_id=satellite.id,
+            requested_by_id=current_user.id,
+            command_type=command_type,
+            parameter=parameter,
+            status="pending",
+            required_role=policy["required_role"],
+        )
 
-    if needs_review:
+        db.session.add(item)
+        db.session.commit()
+
         flash(f"Request #{item.id} submitted for review.", "success")
+
+    # Commands that don't require approval execute immediately.
     else:
-        flash(f"Command #{item.id} authorized. No approval required.", "success")
+        try:
+            result = execute_command(
+                satellite,
+                command_type,
+                parameter=parameter,
+                user_id=current_user.id,
+            )
+
+            item = CommandRequest(
+                satellite_id=satellite.id,
+                requested_by_id=current_user.id,
+                command_type=command_type,
+                parameter=parameter,
+                status="approved",
+                required_role="none",
+                reviewed_by_id=current_user.id,
+                reviewed_at=utcnow(),
+                review_reason="Automatically authorized; no approval required.",
+            )
+
+            db.session.add(item)
+            db.session.commit()
+
+            flash(f"Command executed successfully: {result}", "success")
+
+        except Exception:
+            db.session.rollback()
+            raise
 
     return redirect(url_for("commands.command_requests"))
 
@@ -96,6 +128,7 @@ Command request system
 @commands_bp.route("/command_requests", methods=["GET"])
 @login_required
 def command_requests():
+    print("COMMAND REQUESTS DEBUG")
     role = current_user.permissions
     mine = (
         CommandRequest.query
@@ -164,6 +197,7 @@ def command_requests():
 @commands_bp.route("/command_requests/<int:request_id>/approve", methods=["POST"])
 @login_required
 def review_command_request(request_id):
+    print("REVIEWING COMMAND DEBUG")
     require_command_csrf()
 
     decision = request.form.get("decision")
@@ -178,7 +212,9 @@ def review_command_request(request_id):
         abort(400, description="Reason is too long.")
 
     item = db.get_or_404(CommandRequest, request_id)
+
     allowed_roles = REVIEWABLE_REQUIRED_ROLES.get(current_user.permissions, ())
+
     if item.required_role not in allowed_roles or item.requested_by_id == current_user.id:
         abort(403)
 
@@ -190,28 +226,61 @@ def review_command_request(request_id):
             _anchor=f"command-review-{request_id}",
         ))
 
-    result = db.session.execute(
-        db.update(CommandRequest)
-        .where(
-            CommandRequest.id == request_id,
-            CommandRequest.status == "pending",
-            CommandRequest.required_role.in_(allowed_roles),
-            CommandRequest.requested_by_id != current_user.id,
-        )
-        .values(
-            status=statuses[decision],
-            reviewed_by_id=current_user.id,
-            reviewed_at=utcnow(),
-            review_reason=reason or None,
-        )
-    )
-
-    if result.rowcount != 1:
-        db.session.rollback()
+    if item.status != "pending":
         abort(409, description="This request is no longer pending.")
 
-    db.session.commit()
-    flash(f"Request #{request_id} {statuses[decision]}.", "success")
+    if decision == "reject":
+        item.status = "rejected"
+        item.reviewed_by_id = current_user.id
+        item.reviewed_at = utcnow()
+        item.review_reason = reason
+
+        db.session.commit()
+
+        flash(f"Request #{request_id} rejected.", "success")
+        return redirect(url_for("commands.command_requests"))
+
+    satellite = db.session.get(Satellite, item.satellite_id)
+
+
+    try:
+
+        result = execute_command(
+            satellite,
+            item.command_type,
+            parameter=item.parameter,
+            user_id=current_user.id
+        )
+
+        print("EXECUTION RESULT:", result, flush=True)
+        print("SATELLITE ID:", satellite.id, flush=True)
+        print("COMMAND TYPE:", item.command_type, flush=True)
+
+        db.session.refresh(satellite)
+
+        print("NEW ORBIT:", satellite.orbit_altitude_km, flush=True)
+        print("NEW POWER MODE:", satellite.power_mode, flush=True)
+        print("NEW ANTENNA BEARING:", satellite.antenna_bearing_deg, flush=True)
+        print("NEW FIRMWARE:", satellite.firmware_version, flush=True)
+
+        item.status = "approved"
+        item.reviewed_by_id = current_user.id
+        item.reviewed_at = utcnow()
+        item.review_reason = reason or None
+
+        db.session.commit()
+
+    except Exception:
+        db.session.rollback()
+        raise
+
+    flash(
+        f"Request #{request_id} approved and executed successfully.",
+        "success"
+    )
+
+    print("Execution result:", result)
+    print("Satellite after:", satellite.power_mode)
 
     return redirect(url_for("commands.command_requests"))
 
@@ -324,10 +393,13 @@ def safe_mode_command():
 @commands_bp.route("/aim_satellite_command", methods=["POST"])
 @login_required
 def aim_satellite_command():
+    print("AimSat Debug 1")
     command_type = "antenna_point"
     access = get_command_access(command_type, current_user.permissions)
     if access == "denied":
         abort(403)
+
+    print("AimSat Debug 2")
 
     require_command_csrf()
 
@@ -336,14 +408,18 @@ def aim_satellite_command():
     if satellite is None:
         abort(404)
 
+    print("AimSat Debug 3")
+
     try:
         angle = float(request.form.get("aim_angle", "").strip())
     except ValueError:
         abort(400, description="Angle must be a number.")
 
+    print("AimSat Debug 4")
     if not (0 <= angle <= 360):
         abort(400, description="Angle must be between 0 and 360 degrees.")
 
+    print("AimSat Debug 5")
     return submit_command(satellite, command_type, str(angle))
 
 
