@@ -28,6 +28,11 @@ REVIEWABLE_REQUIRED_ROLES = {
     "admin": {"midlevel", "senior", "admin"},
 }
 
+"""
+Direct: who can send this command without approval
+Request: who can request this command for approval
+Required role: the minimum role required to approve this command request
+"""
 COMMAND_POLICY = {
     "critical": {
         "direct": set(),
@@ -69,7 +74,7 @@ def submit_command(satellite, command_type, parameter=None):
         abort(403)
 
     policy = COMMAND_POLICY[COMMANDS[command_type]["risk"]]
-    needs_review = access == "request"
+    needs_review = (access == "request")
 
     item = CommandRequest(
         satellite_id=satellite.id,

@@ -15,19 +15,30 @@
     ('safe', 'Enter safe mode', 'Keep only essential satellite systems running.', 'safe_mode_command')
 ] %}
 
-{% set role_names = {'junior': 'Junior operator', 'midlevel': 'Mid-level operator', 'senior': 'Senior operator', 'admin': 'Administrator'} %}
+{% set role_names = {
+    'junior': 'Junior operator',
+    'midlevel': 'Mid-level operator',
+    'senior': 'Senior operator',
+    'admin': 'Administrator'}
+%}
+
 {% set deorbit = [('deorbit', 'Deorbit satellite', 'Request approval to permanently take a satellite out of orbit.', 'deorbit_satellite_command')] %}
+
 {% if role == 'admin' %}
     {% set operations = deorbit %}
+
 {% elif role != 'junior' %}
     {% set operations = operations + [
         ('resume', 'Resume normal operation', 'Bring a satellite out of safe mode.', 'resume_normal_command'),
-        ('orbit', 'Adjust orbit', 'Change the satellite’s orbital altitude.', 'adjust_orbit_command'),
+        ('orbit', 'Adjust orbit', "Change the satellite's orbital altitude.", 'adjust_orbit_command'),
         ('firmware', 'Update firmware', 'Specify a new firmware version.', 'firmware_update_command')
     ] + (deorbit if role == 'senior' else []) %}
+
 {% endif %}
+
 {% set records = [] %}
 {% set account_tools = [] %}
+
 {% if section == 'users' %}
     {% set records = [('users', 'Users', 'View current users.', 'display_users_command')] %}
     {% set account_tools = [
@@ -36,9 +47,13 @@
         ('assign', 'Assign permissions', 'Set a user’s role.', 'assign_user_permissions_command')
     ] %}
 {% endif %}
+
 {% set operations = (operations if section == 'operations' and satellites else []) + records + account_tools %}
+
 {% set combine_modes = satellites and role in ('midlevel', 'senior') %}
+
 {% set menu = namespace(items=[]) %}
+
 {% for item in operations %}
     {% if combine_modes and item[0] == 'safe' %}
         {% set menu.items = menu.items + [('mode', 'Satellite operating mode', 'Enter safe mode or restore normal operation.', none)] %}
@@ -205,7 +220,9 @@
             </div>
 
             <div class="operation-actions">
-                <button type="submit" class="btn btn-primary" disabled>{{ 'Submit for review' if role == 'junior' or key == 'deorbit' or (role == 'midlevel' and key in ('orbit', 'firmware')) else 'Execute' if key == 'resume' else 'Authorize command' }}</button>
+                <button type="submit" class="btn btn-primary" disabled>{{ 
+                    'Submit for review' if role == 'junior' or key == 'deorbit' or (role == 'midlevel' and key in ('orbit', 'firmware')) 
+                    else 'Execute' if key == 'resume' else 'Authorize command' }}</button>
                 <button type="button" class="btn dialog-close operation-cancel">Close</button>
             </div>
         </form>
